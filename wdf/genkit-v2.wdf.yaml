@@ -1,0 +1,152 @@
+apiVersion: wdf.7sg.ai/v2
+kind: WorkloadDefinition
+metadata:
+  name: genkit-v2
+  description: >
+    Genkit - open-source framework for building full-stack AI apps. Deploys a
+    Genkit sample app (Node.js flows) on GCP Cloud Run, backed by Google Gemini
+    via Vertex AI.
+  tags:
+    env: dev
+  labels:
+    app: genkit
+    framework: genkit
+  annotations:
+    sherpa.7sg.ai/origin: genkit
+  version: "0.1.0"
+
+source:
+  repo: https://github.com/7sg-ai/genkit
+  branch: 7sg/sherpa
+  path: samples
+
+security:
+  policies:
+    secretsInEnvAllowed: true
+
+secrets:
+  provider: external-secrets
+  secretRefs:
+    - name: google-cloud-project
+      injectAs: env
+      envVar: GOOGLE_CLOUD_PROJECT
+      externalRef:
+        provider: vault
+        key: secret/genkit/gcp/project
+    - name: google-cloud-location
+      injectAs: env
+      envVar: GOOGLE_CLOUD_LOCATION
+      externalRef:
+        provider: vault
+        key: secret/genkit/gcp/location
+    - name: gemini-api-key
+      injectAs: env
+      envVar: GEMINI_API_KEY
+      externalRef:
+        provider: vault
+        key: secret/genkit/gcp/gemini-api-key
+
+dataSources:
+  inputs: []
+  outputs: []
+
+scenarios:
+  native:
+    description: >
+      GCP-native deployment: a Genkit app on Cloud Run using Vertex AI Gemini
+      (gemini-2.5-flash) for generation, with managed identity auth.
+    topology:
+      components:
+        - name: genkit-app
+          role: api
+          runtime:
+            platform: serverless
+            regions:
+              - us-central1
+            image:
+              repository: genkit
+              tag: latest
+            env:
+              - name: NODE_ENV
+                value: production
+              - name: GENKIT_ENV
+                value: prod
+              - name: PORT
+                value: "8080"
+              - name: GOOGLE_GENAI_USE_VERTEXAI
+                value: "true"
+              - name: GENKIT_MODEL
+                value: vertexai/gemini-2.5-flash
+            envFromSecretRefs:
+              - google-cloud-project
+              - google-cloud-location
+            resources:
+              cpu: "1"
+              memory: 2Gi
+            autoscaling:
+              minReplicas: 1
+              maxReplicas: 5
+              policy:
+                metric: cpu
+                target: 70
+          endpoints:
+            - name: http
+              port: 8080
+              exposure: public
+              protocol: http
+              path: /
+    deployments:
+      - name: gcp-us-central
+        target:
+          provider: gcp
+          region: us-central1
+          tdfRef: genkit-gcp-us-central-v2
+        components:
+          - genkit-app
+
+  alternates:
+    - name: local-dev
+      description: >
+        Local development using a Gemini API key (Google AI, no Vertex AI), via
+        the Genkit CLI and developer UI.
+      topology:
+        components:
+          - name: genkit-app
+            role: api
+            runtime:
+              platform: custom
+              regions:
+                - local
+              image:
+                repository: genkit
+                tag: dev
+              env:
+                - name: NODE_ENV
+                  value: development
+                - name: GOOGLE_GENAI_USE_VERTEXAI
+                  value: "false"
+                - name: PORT
+                  value: "8080"
+                - name: GENKIT_MODEL
+                  value: googleai/gemini-2.5-flash
+              envFromSecretRefs:
+                - gemini-api-key
+              resources:
+                cpu: "1"
+                memory: 1Gi
+              autoscaling:
+                minReplicas: 1
+                maxReplicas: 1
+            endpoints:
+              - name: http
+                port: 8080
+                exposure: public
+                protocol: http
+                path: /
+      deployments:
+        - name: local
+          target:
+            provider: onprem
+            region: local
+          components:
+            - genkit-app
